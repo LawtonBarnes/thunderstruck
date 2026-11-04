@@ -55,7 +55,7 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import pygame  # noqa: E402  (must come after SDL env vars are set)
 
-VERSION = "1.0"
+VERSION = "1.1"
 
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.ini"
@@ -64,6 +64,10 @@ LABEL_FONT_PATH = BASE_DIR / "FjallaOne-Regular.ttf"
 UI_FONT_PATH = BASE_DIR / "VCR_OSD_MONO_1.001.ttf"  # ABOUT/power dialog, same as the fleet
 LOGO_PATH = BASE_DIR / "metalshop-logo.png"
 SPLASH_SECONDS = 5.0
+SPLASH_PATH = BASE_DIR / "splash.png"
+SPLASH_Y_OFFSET = 40  # fleet splash layout (spacetruckin.py): image raised from dead-center,
+SPLASH_VERSION_FONT_SIZE = 22  # orange VERSION line underneath
+SPLASH_VERSION_GAP = 20
 
 # Everything is laid out on an XGA canvas (square pixels, 4:3) and scaled
 # to whatever the framebuffer is -- 720x480 on the puppets, where the 4:3
@@ -631,6 +635,26 @@ class ThunderstruckApp:
         return devices
 
     def build_splash(self):
+        """Fleet splash: splash.png at its own native size on black,
+        raised SPLASH_Y_OFFSET, VERSION underneath. Built at the real
+        framebuffer size (not DESIGN_W x DESIGN_H) so the art stays
+        pixel-for-pixel like the other apps' splashes. Falls back to a
+        text title if the image won't load."""
+        try:
+            img = pygame.image.load(str(SPLASH_PATH)).convert()
+        except (pygame.error, OSError) as exc:
+            print(f"Splash load failed: {exc}", file=sys.stderr)
+            img = None
+        if img is not None:
+            w, h = self.fb.width, self.fb.height
+            canvas = pygame.Surface((w, h))
+            canvas.fill(BLACK)
+            img_y = (h - img.get_height()) // 2 - SPLASH_Y_OFFSET
+            canvas.blit(img, ((w - img.get_width()) // 2, img_y))
+            vfont = pygame.font.Font(str(UI_FONT_PATH), SPLASH_VERSION_FONT_SIZE)
+            v = vfont.render(f"VERSION {VERSION}", True, ORANGE)
+            canvas.blit(v, ((w - v.get_width()) // 2, img_y + img.get_height() + SPLASH_VERSION_GAP))
+            return canvas
         canvas = pygame.Surface((DESIGN_W, DESIGN_H))
         canvas.fill(BLACK)
         title_font = pygame.font.Font(str(LABEL_FONT_PATH), 120)
