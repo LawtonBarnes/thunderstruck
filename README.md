@@ -1,5 +1,7 @@
 # THUNDERSTRUCK
 
+> **Standalone:** runs on a single Raspberry Pi with an internet connection. Set the radar center for your area in `settings.ini`. The built-in city labels cover North Texas only.
+
 A 1970s/80s TV-weather radar for a CRT. Live NOAA reflectivity over North Texas is painted by a rotating orange sweep onto a slow-decay amber phosphor, under a white "plastic overlay" of state lines and city names. It shows current conditions only, with no time lapse.
 
 Part of the METAL SHOP Raspberry Pi CRT fleet (see [mcbrain](https://github.com/LawtonBarnes/mcbrain)). It runs under STRINGS like the other apps and writes straight to `/dev/fb0`.
