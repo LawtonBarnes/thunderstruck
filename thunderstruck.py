@@ -3,7 +3,8 @@
 reflectivity over North Texas, painted by a rotating orange sweep on a
 slow-decay phosphor (echoes hold full brightness for
 HOLD then fade out over FADE), under a "plastic overlay" of orange state lines and
-white city names. Current conditions only -- no loop.
+white airport codes, over a JOAN JET-style blue map of freeways and rivers,
+with JOAN JET's vignette. Current conditions only -- no loop.
 
 Raspberry Pi + composite video, same appliance setup as the sibling apps
 under /opt: the framebuffer-write, console-mode, ABOUT and power-dialog
@@ -16,10 +17,15 @@ two numpy adds and one table lookup -- cheap enough for a Pi 3B):
   * ANGLE  -- each screen pixel's bearing from the radar, 0..1023 per
     revolution, clockwise from north, computed once in true 4:3 screen
     geometry so the sweep is round on the CRT at any framebuffer size.
-  * BASE   -- each pixel's (overlay level, echo level) packed into one
-    index. The overlay is the map + labels, drawn once at 2x the XGA
-    design size and scaled down, so its antialiasing survives as alpha.
-    Overlay levels 1..N-1 are white ink, N.. are orange ink (state lines).
+  * BASE   -- each pixel's (static combo, echo level) packed into one
+    index. A static combo is one distinct (overlay ink + level, blue map
+    level, vignette level) that occurs on screen -- several hundred --
+    plus one all-black combo for where the vignette is solid. The overlay
+    (state lines + labels) and the blue map are drawn once at 2x the XGA
+    design size and scaled down, so antialiasing survives. The vignette
+    is JOAN JET's, in VIGNETTE_LEVELS steps with a 4x4 Bayer dither
+    between them (a per-frame darkening pass cost ~26 ms on a Pi 3B+);
+    city labels are left out of it, like JOAN JET's HUD text.
   * LUT    -- for every (overlay, echo, age) the final framebuffer pixel
     value. "Age" is how far behind the sweep the pixel is; the table holds
     the phosphor decay (echoes fade out over FADE_DEG) and the sweep's
@@ -61,6 +67,7 @@ VERSION = "1.2"
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.ini"
 MAP_PATH = BASE_DIR / "data" / "map.json"
+VIGNETTE_PATH = BASE_DIR / "vignette.png"  # JOAN JET's, 720x480 black with varying alpha
 UI_FONT_PATH = BASE_DIR / "VCR_OSD_MONO_1.001.ttf"  # map labels + ABOUT/power dialog, same as the fleet
 LABEL_FONT_PATH = UI_FONT_PATH
 LOGO_PATH = BASE_DIR / "metalshop-logo.png"
@@ -89,6 +96,19 @@ HEAD_STEPS = 2  # angle steps of full-brightness head line
 DECAY_GAMMA = 1.6  # phosphor curve: quick drop, long tail, gone at FADE_DEG
 OVERLAY_LEVELS = 8  # per ink color: 0 = none .. 7 = solid
 OVERLAY_INKS = (WHITE, ORANGE)  # level slots: 0, then 1..7 white, then 1..7 orange
+BG_LEVELS = 16  # blue map intensity steps
+VIGNETTE_LEVELS = 8  # dithered between, so no banding
+BAYER4 = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], dtype=np.float32) / 16 + 1 / 32
+LABEL_SOLID = 4  # white-ink level at and above which a pixel skips the vignette
+
+# The blue map, after JOAN JET's maprender.py COLORTRAK far-range styles
+# (pure blue on black; widths x1.6 from its 480-line SD to this XGA design).
+# Drawn bottom to top: (map.json key, blue, width).
+BG_LAYERS = [
+    ("freeways", 0x58, 14),  # glow underlay
+    ("rivers", 0x78, 3),
+    ("freeways", 0xFF, 5),  # core
+]
 ECHO_LEVELS = 16
 
 # Echo colors, light rain -> heavy, before decay. Amber phosphor: deep
@@ -102,7 +122,7 @@ ECHO_RAMP = [
 
 LINE_WIDTH = 3  # design px (XGA); 2px minimum on composite per JOAN JET
 DOT_RADIUS = 5
-LABEL_FONT_SIZE = 34  # 30 with full city names; codes are short enough to go bigger
+LABEL_FONT_SIZE = 32  # = JOAN JET's 20 px callsigns once XGA is scaled to 480 lines
 LABEL_GAP = 7
 
 # (airport code, lat, lon, where the label sits relative to the dot).
@@ -238,27 +258,34 @@ def angle_map(width, height):
 
 # --- Overlay (map + labels) --------------------------------------------
 
+def _polylines(surf, runs, proj, color, width, ss):
+    for run in runs:
+        pts = [proj.to_px(lat, lon, ss) for lon, lat in run]
+        if len(pts) >= 2:
+            pygame.draw.lines(surf, color, False, pts, width * ss)
+            for p in pts[1:-1]:  # round the joins so thick polylines don't notch
+                pygame.draw.circle(surf, color, p, width * ss / 2)
+
+
 def draw_overlay(proj, size):
-    """White-on-black map overlay at `size`, antialiased by drawing it at
-    SUPERSAMPLE x the design size and scaling down."""
+    """(overlay, blue map) surfaces at `size`, antialiased by drawing at
+    SUPERSAMPLE x the design size and scaling down. The overlay is
+    channel-coded: red = white ink (labels, dots), green = orange ink (state
+    lines); the map's level is its blue. Radar.__init__ decodes them."""
     ss = SUPERSAMPLE
-    # Channel-coded: red = white ink (labels, dots, river), green = orange
-    # ink (state lines); Radar.__init__ turns the two into overlay levels.
     white_ink, orange_ink = (255, 0, 0), (0, 255, 0)
-    big = pygame.Surface((DESIGN_W * ss, DESIGN_H * ss))
-    big.fill(BLACK)
     try:
         linework = json.loads(MAP_PATH.read_text())
     except (OSError, ValueError) as exc:
         print(f"Map load failed: {exc}", file=sys.stderr)
         linework = {}
-    for key, color in (("states", orange_ink), ("rivers", white_ink)):
-        for run in linework.get(key, []):
-            pts = [proj.to_px(lat, lon, ss) for lon, lat in run]
-            if len(pts) >= 2:
-                pygame.draw.lines(big, color, False, pts, LINE_WIDTH * ss)
-                for p in pts[1:-1]:  # round the joins so thick polylines don't notch
-                    pygame.draw.circle(big, color, p, LINE_WIDTH * ss / 2)
+    bg = pygame.Surface((DESIGN_W * ss, DESIGN_H * ss))
+    bg.fill(BLACK)
+    for key, blue, width in BG_LAYERS:
+        _polylines(bg, linework.get(key, []), proj, (0, 0, blue), width, ss)
+    big = pygame.Surface((DESIGN_W * ss, DESIGN_H * ss))
+    big.fill(BLACK)
+    _polylines(big, linework.get("states", []), proj, orange_ink, LINE_WIDTH, ss)
     font = pygame.font.Font(str(LABEL_FONT_PATH), LABEL_FONT_SIZE * ss)
     for name, lat, lon, side in CITIES:
         x, y = proj.to_px(lat, lon, ss)
@@ -275,7 +302,18 @@ def draw_overlay(proj, size):
         else:
             pos = (x + gap, y - th / 2)
         big.blit(text, pos)
-    return pygame.transform.smoothscale(big, size)
+    return pygame.transform.smoothscale(big, size), pygame.transform.smoothscale(bg, size)
+
+
+def vignette_factor(size):
+    """Per-pixel brightness kept by the vignette (1 = clear, 0 = black), (h, w)."""
+    try:
+        img = pygame.image.load(str(VIGNETTE_PATH))
+    except (OSError, pygame.error) as exc:
+        print(f"Vignette load failed: {exc}", file=sys.stderr)
+        return np.ones((size[1], size[0]), dtype=np.float32)
+    img = pygame.transform.smoothscale(img, size)
+    return 1.0 - pygame.surfarray.array_alpha(img).T.astype(np.float32) / 255.0
 
 
 # --- Radar data --------------------------------------------------------
@@ -359,9 +397,10 @@ def echo_color(v):
     return np.array(ECHO_RAMP[-1][1], dtype=float)
 
 
-def build_lut(settings, bpp):
-    """(overlay slots * ECHO_LEVELS * ANGLE_STEPS) framebuffer pixel
-    values, indexed [(overlay * ECHO_LEVELS + echo) * ANGLE_STEPS + age]."""
+def build_lut(settings, bpp, combos):
+    """(len(combos) * ECHO_LEVELS * ANGLE_STEPS) framebuffer pixel values,
+    indexed [(combo * ECHO_LEVELS + echo) * ANGLE_STEPS + age]. A combo is
+    (overlay slot, blue map level, vignette level), or (-1, 0, 0) for solid black."""
     age = np.arange(ANGLE_STEPS, dtype=np.float32)
     fade = settings["fade_degrees"] / 360 * ANGLE_STEPS
     fan = settings["fan_degrees"] / 360 * ANGLE_STEPS
@@ -377,17 +416,33 @@ def build_lut(settings, bpp):
                         dtype=np.float32)  # (E, 3)
     under = echo_rgb[:, None, :] * decay[None, :, None] + fan_rgb[None, :, :]  # (E, A, 3)
     under = np.clip(under, 0, 255)
+    # The blue map shows through where the echo/sweep is dark and gives way
+    # as it brightens, rather than adding to it (blue + amber = pink).
+    lit = (under.max(axis=2) / 255.0)[:, :, None]  # (E, A, 1)
+
     alpha = np.linspace(0, 1, OVERLAY_LEVELS, dtype=np.float32)[1:]
-    ov_a = np.concatenate([[0.0]] + [alpha] * len(OVERLAY_INKS)).astype(np.float32)
-    ov_rgb = np.concatenate([[[0, 0, 0]]] + [[ink] * len(alpha) for ink in OVERLAY_INKS]
-                            ).astype(np.float32)
-    rgb = (ov_a[:, None, None, None] * ov_rgb[:, None, None, :]
-           + (1 - ov_a[:, None, None, None]) * under[None])  # (O, E, A, 3)
-    rgb = np.clip(np.round(rgb), 0, 255).astype(np.uint32).reshape(-1, 3)
-    r, g, b = rgb[:, 0], rgb[:, 1], rgb[:, 2]
-    if bpp == 16:
-        return (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)).astype(np.uint16)
-    return (b | (g << 8) | (r << 16)).astype(np.uint32)
+    slot_a = np.concatenate([[0.0]] + [alpha] * len(OVERLAY_INKS)).astype(np.float32)
+    slot_rgb = np.concatenate([[[0, 0, 0]]] + [[ink] * len(alpha) for ink in OVERLAY_INKS]
+                              ).astype(np.float32)
+    out = np.empty((len(combos), ECHO_LEVELS, ANGLE_STEPS), dtype=np.uint16 if bpp == 16 else np.uint32)
+    chunk = 16
+    for c0 in range(0, len(combos), chunk):
+        cs = combos[c0:c0 + chunk]
+        slot, bgl = np.maximum(cs[:, 0], 0), cs[:, 1]
+        vf = (cs[:, 2] / (VIGNETTE_LEVELS - 1)).astype(np.float32)[:, None, None, None]
+        oa = slot_a[slot][:, None, None, None]
+        orgb = slot_rgb[slot][:, None, None, :]
+        blue = np.zeros((len(cs), 3), dtype=np.float32)
+        blue[:, 2] = bgl / (BG_LEVELS - 1) * 255
+        scene = under[None] + blue[:, None, None, :] * (1 - lit[None])  # (C, E, A, 3)
+        keep = (cs[:, 0] >= 0).astype(np.float32)[:, None, None, None]  # -1 = solid black
+        rgb = np.clip(np.round((oa * orgb + (1 - oa) * scene) * vf * keep), 0, 255).astype(np.uint32)
+        r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+        if bpp == 16:
+            out[c0:c0 + chunk] = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+        else:
+            out[c0:c0 + chunk] = b | (g << 8) | (r << 16)
+    return out.ravel()
 
 
 # --- Framebuffer (copied from spacetruckin.py) -------------------------
@@ -509,14 +564,27 @@ class Radar:
         flat = self.angle.ravel()
         self.order = np.argsort(flat, kind="stable")
         self.sorted_angle = flat[self.order]
-        overlay = draw_overlay(self.proj, (width, height))
+        overlay, bg = draw_overlay(self.proj, (width, height))
         steps = OVERLAY_LEVELS - 1
-        w_lvl = np.round(pygame.surfarray.array_red(overlay).T / 255.0 * steps).astype(np.uint32)
-        o_lvl = np.round(pygame.surfarray.array_green(overlay).T / 255.0 * steps).astype(np.uint32)
+        w_lvl = np.round(pygame.surfarray.array_red(overlay).T / 255.0 * steps).astype(np.int64)
+        o_lvl = np.round(pygame.surfarray.array_green(overlay).T / 255.0 * steps).astype(np.int64)
         # Where they overlap (a label over a line) the stronger ink wins, ties to white.
-        self.overlay_level = np.where(w_lvl >= o_lvl, w_lvl,
-                                      np.where(o_lvl > 0, o_lvl + steps, 0)).astype(np.uint32)
-        self.lut = build_lut(settings, bpp)
+        slot = np.where(w_lvl >= o_lvl, w_lvl, np.where(o_lvl > 0, o_lvl + steps, 0))
+        bg_lvl = np.round(pygame.surfarray.array_blue(bg).T / 255.0 * (BG_LEVELS - 1)).astype(np.int64)
+        vf = vignette_factor((width, height))
+        label = (slot >= LABEL_SOLID) & (slot <= steps)  # solid-ish white ink: above the vignette
+        black = (vf < 0.5 / 256) & ~label
+        dither = np.tile(BAYER4, (height // 4 + 1, width // 4 + 1))[:height, :width]
+        vig = np.clip(np.floor(vf * (VIGNETTE_LEVELS - 1) + dither), 0, VIGNETTE_LEVELS - 1).astype(np.int64)
+        vig[label] = VIGNETTE_LEVELS - 1
+        key = np.where(black, -1, (slot * BG_LEVELS + bg_lvl) * VIGNETTE_LEVELS + vig)
+        keys, inverse = np.unique(key.ravel(), return_inverse=True)
+        k = np.maximum(keys, 0)
+        combos = np.stack([np.where(keys < 0, -1, k // (BG_LEVELS * VIGNETTE_LEVELS)),
+                           k // VIGNETTE_LEVELS % BG_LEVELS, k % VIGNETTE_LEVELS], axis=1)
+        self.static = inverse.reshape(height, width).astype(np.uint32)
+        self.lut = build_lut(settings, bpp, combos)
+        self.combo_count = len(combos)
         empty = np.zeros((height, width), dtype=np.uint8)
         self.base = self._base_for(empty)  # what's on screen
         self.pending = self.base.copy()  # newest data, revealed by the sweep
@@ -527,7 +595,7 @@ class Radar:
         self.lock = threading.Lock()
 
     def _base_for(self, levels):
-        return ((self.overlay_level * ECHO_LEVELS + levels) * ANGLE_STEPS).astype(np.uint32)
+        return ((self.static * ECHO_LEVELS + levels) * ANGLE_STEPS).astype(np.uint32)
 
     def set_echoes(self, levels, immediate=False):
         new = self._base_for(levels)
@@ -564,7 +632,7 @@ class Radar:
             np.subtract(np.uint16(step), self.angle, out=self.age)
             np.bitwise_and(self.age, ANGLE_STEPS - 1, out=self.age)
             np.add(self.base, self.age, out=self.idx)
-        np.take(self.lut, self.idx, out=self.out)
+        np.take(self.lut, self.idx, out=self.out, mode="clip")  # clip: no out= buffering
         return self.out
 
 
@@ -878,7 +946,7 @@ class ThunderstruckApp:
 
 # --- Dev snapshot ------------------------------------------------------
 
-def snapshot(path, size, at_degrees):
+def snapshot(path, size, at_degrees, bpp=32):
     """Renders one frame to a PNG without touching the framebuffer: the
     sweep at `at_degrees`, with a fresh fetch shown as if the sweep had
     just painted a full turn."""
@@ -886,7 +954,7 @@ def snapshot(path, size, at_degrees):
     pygame.display.set_mode((1, 1))
     settings = load_settings()
     w, h = size
-    radar = Radar(settings, w, h, 32)
+    radar = Radar(settings, w, h, bpp)
     t = time.monotonic()
     dbz = fetch_reflectivity(radar.proj)
     radar.set_echoes(echo_levels(dbz, settings, (w, h)), immediate=True)
@@ -894,10 +962,11 @@ def snapshot(path, size, at_degrees):
     t0 = time.monotonic()
     out = radar.render(now)
     t1 = time.monotonic()
-    rgb = lut_value_to_rgb(out, 32)
+    rgb = lut_value_to_rgb(out, bpp)
     surf = pygame.surfarray.make_surface(rgb.transpose(1, 0, 2))
     pygame.image.save(surf, path)
     lit = int((np.nan_to_num(dbz, nan=-99) >= settings["min_dbz"]).sum())
+    print(f"{radar.combo_count} static combos, LUT {radar.lut.nbytes / 1e6:.1f} MB ({bpp}bpp)")
     print(f"saved {path} {w}x{h}; fetch+setup {t0 - t:.2f}s, frame {1000 * (t1 - t0):.1f}ms, "
           f"{lit} px >= {settings['min_dbz']:g} dBZ")
 
@@ -907,10 +976,11 @@ def main():
     parser.add_argument("--snapshot", metavar="PNG", help="render one frame to a PNG and exit")
     parser.add_argument("--size", default="1024x768", help="snapshot size, WxH")
     parser.add_argument("--at", type=float, default=135.0, help="snapshot sweep angle, degrees")
+    parser.add_argument("--bpp", type=int, choices=(16, 32), default=32, help="snapshot pixel format")
     args = parser.parse_args()
     if args.snapshot:
         w, h = (int(v) for v in args.size.lower().split("x"))
-        snapshot(args.snapshot, (w, h), args.at)
+        snapshot(args.snapshot, (w, h), args.at, args.bpp)
     else:
         ThunderstruckApp().run()
 

@@ -5,9 +5,14 @@ the result; the Pi never downloads map data.
 
     python tools/build_map.py <dir with the Natural Earth .geojson files>
 
-Keeps state lines and the Red River, clipped to BBOX, with points thinned
-to roughly MIN_STEP_DEG apart -- the overlay is meant to look hand-traced,
-not survey-grade.
+Keeps state lines (the orange overlay) plus freeways and rivers (the
+JOAN JET-style blue background), clipped to BBOX, with points thinned to
+roughly MIN_STEP_DEG apart -- meant to look hand-traced, not survey-grade.
+
+Files used: ne_10m_admin_1_states_provinces_lines, ne_10m_roads
+(expressway = 1: Interstates, beltways, other freeways),
+ne_10m_rivers_lake_centerlines (the big rivers) and
+ne_10m_rivers_north_america (the smaller ones; the two sets don't overlap).
 """
 import json
 import math
@@ -16,11 +21,7 @@ from pathlib import Path
 
 BBOX = (-103.0, 29.0, -91.0, 36.6)  # lon0, lat0, lon1, lat1 -- a bit past the screen edges
 MIN_STEP_DEG = 0.03
-RIVERS = {"Red"}
-# West of the Arkansas corner the Red River *is* the Texas/Oklahoma state
-# line -- drawing both would double the stroke, so only its run on past
-# Texarkana toward Shreveport is kept.
-RIVER_MIN_LON = -94.0
+RIVER_FILES = ("ne_10m_rivers_lake_centerlines", "ne_10m_rivers_north_america")
 
 
 def inside(pt):
@@ -61,7 +62,7 @@ def lines_of(geom):
 
 def main():
     src = Path(sys.argv[1])
-    out = {"states": [], "rivers": []}
+    out = {"states": [], "freeways": [], "rivers": []}
     states = json.loads((src / "ne_10m_admin_1_states_provinces_lines.geojson").read_text(encoding="utf-8"))
     for feat in states["features"]:
         p = feat["properties"]
@@ -69,17 +70,24 @@ def main():
             continue
         for line in lines_of(feat["geometry"]):
             out["states"].extend(clip_and_thin(line))
-    rivers = json.loads((src / "ne_10m_rivers_lake_centerlines.geojson").read_text(encoding="utf-8"))
-    for feat in rivers["features"]:
-        if feat["properties"].get("name") not in RIVERS:
+    roads = json.loads((src / "ne_10m_roads.geojson").read_text(encoding="utf-8"))
+    for feat in roads["features"]:
+        if feat["properties"].get("expressway") != 1 or not feat["geometry"]:
             continue
         for line in lines_of(feat["geometry"]):
-            east = [pt for pt in line if pt[0] >= RIVER_MIN_LON]
-            out["rivers"].extend(clip_and_thin(east))
+            out["freeways"].extend(clip_and_thin(line))
+    for name in RIVER_FILES:
+        rivers = json.loads((src / f"{name}.geojson").read_text(encoding="utf-8"))
+        for feat in rivers["features"]:
+            if not feat["geometry"]:
+                continue
+            for line in lines_of(feat["geometry"]):
+                out["rivers"].extend(clip_and_thin(line))
     dest = Path(__file__).resolve().parent.parent / "data" / "map.json"
     dest.parent.mkdir(exist_ok=True)
     dest.write_text(json.dumps(out, separators=(",", ":")))
-    print(f"{dest}: {len(out['states'])} state runs, {len(out['rivers'])} river runs, "
+    print(f"{dest}: {len(out['states'])} state, {len(out['freeways'])} freeway, "
+          f"{len(out['rivers'])} river runs, "
           f"{dest.stat().st_size} bytes")
 
 
