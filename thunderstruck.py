@@ -102,26 +102,27 @@ ECHO_RAMP = [
 
 LINE_WIDTH = 3  # design px (XGA); 2px minimum on composite per JOAN JET
 DOT_RADIUS = 5
-LABEL_FONT_SIZE = 30
+LABEL_FONT_SIZE = 34  # 30 with full city names; codes are short enough to go bigger
 LABEL_GAP = 7
 
-# (name, lat, lon, where the label sits relative to the dot)
+# (airport code, lat, lon, where the label sits relative to the dot).
+# Codes, not city names; the metroplex is FTW (Meacham) + DAL (Love Field).
 CITIES = [
-    ("DALLAS", 32.7767, -96.7970, "r"),
-    ("FORT WORTH", 32.7555, -97.3308, "l"),
-    ("SHERMAN", 33.6357, -96.6089, "r"),
-    ("TEXARKANA", 33.4251, -94.0477, "a"),
-    ("TYLER", 32.3513, -95.3011, "l"),
-    ("SHREVEPORT", 32.5252, -93.7502, "b"),
-    ("WACO", 31.5493, -97.1467, "r"),
-    ("AUSTIN", 30.2672, -97.7431, "r"),
-    ("LUFKIN", 31.3382, -94.7291, "r"),
-    ("ABILENE", 32.4487, -99.7331, "r"),
-    ("SAN ANGELO", 31.4638, -100.4370, "r"),
-    ("WICHITA FALLS", 33.9137, -98.4934, "b"),
-    ("LAWTON", 34.6036, -98.3959, "r"),
-    ("ARDMORE", 34.1743, -97.1436, "r"),
-    ("OKLAHOMA CITY", 35.4676, -97.5164, "b"),
+    ("DAL", 32.7767, -96.7970, "r"),  # Dallas
+    ("FTW", 32.7555, -97.3308, "l"),  # Fort Worth
+    ("SWI", 33.6357, -96.6089, "r"),  # Sherman
+    ("TXK", 33.4251, -94.0477, "a"),  # Texarkana
+    ("TYR", 32.3513, -95.3011, "l"),  # Tyler
+    ("SHV", 32.5252, -93.7502, "b"),  # Shreveport
+    ("ACT", 31.5493, -97.1467, "r"),  # Waco
+    ("AUS", 30.2672, -97.7431, "r"),  # Austin
+    ("LFK", 31.3382, -94.7291, "r"),  # Lufkin
+    ("ABI", 32.4487, -99.7331, "r"),  # Abilene
+    ("SJT", 31.4638, -100.4370, "r"),  # San Angelo
+    ("SPS", 33.9137, -98.4934, "b"),  # Wichita Falls
+    ("LAW", 34.6036, -98.3959, "r"),  # Lawton
+    ("ADM", 34.1743, -97.1436, "r"),  # Ardmore
+    ("OKC", 35.4676, -97.5164, "b"),  # Oklahoma City
 ]
 
 # --- Data --------------------------------------------------------------
