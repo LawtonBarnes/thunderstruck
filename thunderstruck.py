@@ -2,8 +2,8 @@
 """THUNDERSTRUCK -- a 1970s/80s TV-weather radar for a CRT: live NOAA
 reflectivity over North Texas, painted by a rotating orange sweep on a
 slow-decay phosphor (echoes hold full brightness for
-HOLD then fade out over FADE), under a white "plastic overlay" of state lines and
-city names. Current conditions only -- no loop.
+HOLD then fade out over FADE), under a "plastic overlay" of orange state lines and
+white city names. Current conditions only -- no loop.
 
 Raspberry Pi + composite video, same appliance setup as the sibling apps
 under /opt: the framebuffer-write, console-mode, ABOUT and power-dialog
@@ -19,6 +19,7 @@ two numpy adds and one table lookup -- cheap enough for a Pi 3B):
   * BASE   -- each pixel's (overlay level, echo level) packed into one
     index. The overlay is the map + labels, drawn once at 2x the XGA
     design size and scaled down, so its antialiasing survives as alpha.
+    Overlay levels 1..N-1 are white ink, N.. are orange ink (state lines).
   * LUT    -- for every (overlay, echo, age) the final framebuffer pixel
     value. "Age" is how far behind the sweep the pixel is; the table holds
     the phosphor decay (echoes fade out over FADE_DEG) and the sweep's
@@ -55,13 +56,13 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import pygame  # noqa: E402  (must come after SDL env vars are set)
 
-VERSION = "1.1"
+VERSION = "1.2"
 
 BASE_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = BASE_DIR / "settings.ini"
 MAP_PATH = BASE_DIR / "data" / "map.json"
-LABEL_FONT_PATH = BASE_DIR / "FjallaOne-Regular.ttf"
-UI_FONT_PATH = BASE_DIR / "VCR_OSD_MONO_1.001.ttf"  # ABOUT/power dialog, same as the fleet
+UI_FONT_PATH = BASE_DIR / "VCR_OSD_MONO_1.001.ttf"  # map labels + ABOUT/power dialog, same as the fleet
+LABEL_FONT_PATH = UI_FONT_PATH
 LOGO_PATH = BASE_DIR / "metalshop-logo.png"
 SPLASH_SECONDS = 5.0
 SPLASH_PATH = BASE_DIR / "splash.png"
@@ -86,7 +87,8 @@ FAN_GAMMA = 1.3  # sweep fan brightness curve across its width
 FAN_PEAK = 0.6  # fan brightness just behind the head line (head itself = 1.0)
 HEAD_STEPS = 2  # angle steps of full-brightness head line
 DECAY_GAMMA = 1.6  # phosphor curve: quick drop, long tail, gone at FADE_DEG
-OVERLAY_LEVELS = 8
+OVERLAY_LEVELS = 8  # per ink color: 0 = none .. 7 = solid
+OVERLAY_INKS = (WHITE, ORANGE)  # level slots: 0, then 1..7 white, then 1..7 orange
 ECHO_LEVELS = 16
 
 # Echo colors, light rain -> heavy, before decay. Amber phosphor: deep
@@ -239,6 +241,9 @@ def draw_overlay(proj, size):
     """White-on-black map overlay at `size`, antialiased by drawing it at
     SUPERSAMPLE x the design size and scaling down."""
     ss = SUPERSAMPLE
+    # Channel-coded: red = white ink (labels, dots, river), green = orange
+    # ink (state lines); Radar.__init__ turns the two into overlay levels.
+    white_ink, orange_ink = (255, 0, 0), (0, 255, 0)
     big = pygame.Surface((DESIGN_W * ss, DESIGN_H * ss))
     big.fill(BLACK)
     try:
@@ -246,18 +251,18 @@ def draw_overlay(proj, size):
     except (OSError, ValueError) as exc:
         print(f"Map load failed: {exc}", file=sys.stderr)
         linework = {}
-    for key in ("states", "rivers"):
+    for key, color in (("states", orange_ink), ("rivers", white_ink)):
         for run in linework.get(key, []):
             pts = [proj.to_px(lat, lon, ss) for lon, lat in run]
             if len(pts) >= 2:
-                pygame.draw.lines(big, WHITE, False, pts, LINE_WIDTH * ss)
+                pygame.draw.lines(big, color, False, pts, LINE_WIDTH * ss)
                 for p in pts[1:-1]:  # round the joins so thick polylines don't notch
-                    pygame.draw.circle(big, WHITE, p, LINE_WIDTH * ss / 2)
+                    pygame.draw.circle(big, color, p, LINE_WIDTH * ss / 2)
     font = pygame.font.Font(str(LABEL_FONT_PATH), LABEL_FONT_SIZE * ss)
     for name, lat, lon, side in CITIES:
         x, y = proj.to_px(lat, lon, ss)
-        pygame.draw.circle(big, WHITE, (x, y), DOT_RADIUS * ss)
-        text = font.render(name.upper(), True, WHITE)
+        pygame.draw.circle(big, white_ink, (x, y), DOT_RADIUS * ss)
+        text = font.render(name.upper(), True, white_ink)
         tw, th = text.get_size()
         gap = (DOT_RADIUS + LABEL_GAP) * ss
         if side == "l":
@@ -354,7 +359,7 @@ def echo_color(v):
 
 
 def build_lut(settings, bpp):
-    """(OVERLAY_LEVELS * ECHO_LEVELS * ANGLE_STEPS) framebuffer pixel
+    """(overlay slots * ECHO_LEVELS * ANGLE_STEPS) framebuffer pixel
     values, indexed [(overlay * ECHO_LEVELS + echo) * ANGLE_STEPS + age]."""
     age = np.arange(ANGLE_STEPS, dtype=np.float32)
     fade = settings["fade_degrees"] / 360 * ANGLE_STEPS
@@ -371,8 +376,12 @@ def build_lut(settings, bpp):
                         dtype=np.float32)  # (E, 3)
     under = echo_rgb[:, None, :] * decay[None, :, None] + fan_rgb[None, :, :]  # (E, A, 3)
     under = np.clip(under, 0, 255)
-    ov = np.linspace(0, 1, OVERLAY_LEVELS, dtype=np.float32)[:, None, None, None]
-    rgb = ov * 255 + (1 - ov) * under[None]  # (O, E, A, 3)
+    alpha = np.linspace(0, 1, OVERLAY_LEVELS, dtype=np.float32)[1:]
+    ov_a = np.concatenate([[0.0]] + [alpha] * len(OVERLAY_INKS)).astype(np.float32)
+    ov_rgb = np.concatenate([[[0, 0, 0]]] + [[ink] * len(alpha) for ink in OVERLAY_INKS]
+                            ).astype(np.float32)
+    rgb = (ov_a[:, None, None, None] * ov_rgb[:, None, None, :]
+           + (1 - ov_a[:, None, None, None]) * under[None])  # (O, E, A, 3)
     rgb = np.clip(np.round(rgb), 0, 255).astype(np.uint32).reshape(-1, 3)
     r, g, b = rgb[:, 0], rgb[:, 1], rgb[:, 2]
     if bpp == 16:
@@ -500,8 +509,12 @@ class Radar:
         self.order = np.argsort(flat, kind="stable")
         self.sorted_angle = flat[self.order]
         overlay = draw_overlay(self.proj, (width, height))
-        ov = pygame.surfarray.array_red(overlay).T.astype(np.float32) / 255.0
-        self.overlay_level = np.round(ov * (OVERLAY_LEVELS - 1)).astype(np.uint32)
+        steps = OVERLAY_LEVELS - 1
+        w_lvl = np.round(pygame.surfarray.array_red(overlay).T / 255.0 * steps).astype(np.uint32)
+        o_lvl = np.round(pygame.surfarray.array_green(overlay).T / 255.0 * steps).astype(np.uint32)
+        # Where they overlap (a label over a line) the stronger ink wins, ties to white.
+        self.overlay_level = np.where(w_lvl >= o_lvl, w_lvl,
+                                      np.where(o_lvl > 0, o_lvl + steps, 0)).astype(np.uint32)
         self.lut = build_lut(settings, bpp)
         empty = np.zeros((height, width), dtype=np.uint8)
         self.base = self._base_for(empty)  # what's on screen

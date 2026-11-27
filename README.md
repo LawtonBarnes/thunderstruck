@@ -2,13 +2,13 @@
 
 > **Standalone:** runs on a single Raspberry Pi with an internet connection. Set the radar center for your area in `settings.ini`. The built-in city labels cover North Texas only.
 
-A 1970s/80s TV-weather radar for a CRT. Live NOAA reflectivity over North Texas is painted by a rotating orange sweep onto a slow-decay amber phosphor, under a white "plastic overlay" of state lines and city names. It shows current conditions only, with no time lapse.
+A 1970s/80s TV-weather radar for a CRT. Live NOAA reflectivity over North Texas is painted by a rotating orange sweep onto a slow-decay amber phosphor, under a "plastic overlay" of orange state lines and white city names. It shows current conditions only, with no time lapse.
 
 Part of the METAL SHOP Raspberry Pi CRT fleet (see [mcbrain](https://github.com/LawtonBarnes/mcbrain)). It runs under STRINGS like the other apps and writes straight to `/dev/fb0`.
 
 ## The look
 
-- Black screen, white map lines and city labels (Fjalla One, all caps, antialiased).
+- Black screen, #FFA500 orange state lines, white Red River and city labels (VCR OSD Mono, all caps, antialiased).
 - Sweep #FFA500, one revolution every 12 seconds, with a short fading fan behind it.
 - Rain lights up as the sweep passes. It holds full brightness for 90 degrees, then fades out over the next 90.
 - Rain is deliberately coarse: soft amber blobs that run deep red-orange where it's light and yellow-white in heavy cores.
@@ -54,4 +54,4 @@ Needs `python3-pygame`, `python3-numpy` and `python3-evdev`. `settings.ini` is o
 ## Credits
 
 - Radar: NOAA / NWS / NCEP MRMS.
-- Fonts: Fjalla One by Sorkin Type (SIL Open Font License, `OFL-FjallaOne.txt`); VCR OSD Mono by Riciery Leal.
+- Font: VCR OSD Mono by Riciery Leal.
