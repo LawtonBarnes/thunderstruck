@@ -105,8 +105,9 @@ LABEL_SOLID = 4  # white-ink level at and above which a pixel skips the vignette
 # (pure blue on black; widths x1.6 from its 480-line SD to this XGA design).
 # Drawn bottom to top: (map.json key, blue, width).
 BG_LAYERS = [
+    ("counties", 0x48, 1.6),  # ~1 px on a 480-line tube (JOAN JET draws them dashed; solid here)
     ("freeways", 0x58, 14),  # glow underlay
-    ("rivers", 0x78, 3),
+    ("rivers", 0x78, 3.5),  # ~2 px on a 480-line tube
     ("freeways", 0xFF, 5),  # core
 ]
 ECHO_LEVELS = 16
@@ -262,9 +263,11 @@ def _polylines(surf, runs, proj, color, width, ss):
     for run in runs:
         pts = [proj.to_px(lat, lon, ss) for lon, lat in run]
         if len(pts) >= 2:
-            pygame.draw.lines(surf, color, False, pts, width * ss)
-            for p in pts[1:-1]:  # round the joins so thick polylines don't notch
-                pygame.draw.circle(surf, color, p, width * ss / 2)
+            w = max(1, round(width * ss))
+            pygame.draw.lines(surf, color, False, pts, w)
+            if w > 2:
+                for p in pts[1:-1]:  # round the joins so thick polylines don't notch
+                    pygame.draw.circle(surf, color, p, w / 2)
 
 
 def draw_overlay(proj, size):

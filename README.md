@@ -8,7 +8,7 @@ Part of the METAL SHOP Raspberry Pi CRT fleet (see [mcbrain](https://github.com/
 
 ## The look
 
-- Black screen with a pure-blue (#0000FF) map of freeways (glowing) and rivers, Red River included, styled after JOAN JET.
+- Black screen with a pure-blue (#0000FF) map of freeways (glowing), ~2 px rivers (Red River included) and ~1 px county lines, styled after JOAN JET.
 - #FFA500 orange state lines, and white city labels as 3-letter airport codes, OKC to AUS (VCR OSD Mono at JOAN JET's callsign size, antialiased).
 - JOAN JET's vignette (`vignette.png`) over everything except the city labels, dithered so it has no bands.
 - Sweep #FFA500, one revolution every 12 seconds, with a short fading fan behind it.
@@ -51,7 +51,7 @@ Needs `python3-pygame`, `python3-numpy` and `python3-evdev`. `settings.ini` is o
 
 ## Map
 
-`data/map.json` (state lines, freeways and rivers) is built from [Natural Earth](https://www.naturalearthdata.com/) 10m data (public domain) by `tools/build_map.py`. City positions and their airport codes are in `CITIES` in `thunderstruck.py`.
+`data/map.json` (state lines, counties, freeways and rivers) is built from [Natural Earth](https://www.naturalearthdata.com/) 10m data (public domain) by `tools/build_map.py`. City positions and their airport codes are in `CITIES` in `thunderstruck.py`.
 
 ## Credits
 
