@@ -450,7 +450,21 @@ def build_lut(settings, bpp, combos):
 
 # --- Framebuffer (copied from spacetruckin.py) -------------------------
 
+def splitter_screen():
+    """SPLITTER (2026-11-28): on a Pi 5's second HDMI port, STRINGS sets
+    SPLITTER_SCREEN to a JSON (path/width/height/bpp/stride) describing the
+    shared-memory screen to draw into instead of /dev/fb0. None otherwise."""
+    path = os.environ.get("SPLITTER_SCREEN")
+    if not path:
+        return None
+    import json
+    return json.loads(Path(path).read_text())
+
+
 def fb_geometry(dev="/dev/fb0"):
+    split = splitter_screen()
+    if split:
+        return split["width"], split["height"], split["bpp"]
     sys_dir = Path("/sys/class/graphics") / Path(dev).name
     width, height = (int(x) for x in (sys_dir / "virtual_size").read_text().split(","))
     bpp = int((sys_dir / "bits_per_pixel").read_text())
@@ -471,9 +485,12 @@ def surface_to_raw(surface, bpp, rgb565=None):
 
 class FrameBuffer:
     def __init__(self, dev="/dev/fb0"):
+        split = splitter_screen()
+        if split:
+            dev = split["path"]
         sys_dir = Path("/sys/class/graphics") / Path(dev).name
         self.width, self.height, self.bpp = fb_geometry(dev)
-        self.stride = int((sys_dir / "stride").read_text())
+        self.stride = split["stride"] if split else int((sys_dir / "stride").read_text())
         self.bypp = self.bpp // 8
         self.row_bytes = self.width * self.bypp
         size = self.stride * self.height
@@ -711,8 +728,20 @@ class ThunderstruckApp:
         import evdev
         from evdev import ecodes
         devices = []
+        # SPLITTER screen N (2026-11-28): STRINGS_INPUT names the one relay
+        # keyboard that screen's STRINGS types into -- read only that, and grab
+        # it so the app on the other HDMI port never sees those keys.
+        only = os.environ.get("STRINGS_INPUT")
         for path in evdev.list_devices():
             dev = evdev.InputDevice(path)
+            if only:
+                if dev.name == only:
+                    try:
+                        dev.grab()
+                    except OSError:
+                        pass
+                    devices.append(dev)
+                continue
             if dev.capabilities().get(ecodes.EV_KEY):
                 devices.append(dev)
         if not devices:
